@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>世界杯交流论坛</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: Arial, sans-serif; background: #f0f0f0; }
+        header { background: #2e7d32; color: white; padding: 15px; text-align: center; }
+        .container { max-width: 900px; margin: 20px auto; padding: 0 15px; }
+        .nav { background: white; padding: 15px; margin-bottom: 20px; border-radius: 5px; }
+        .nav button { margin-right: 10px; padding: 8px 15px; border: none; background: #43a047; color: white; cursor: pointer; border-radius: 3px; }
+        .nav button:hover { background: #2e7d32; }
+        .post { background: white; padding: 15px; margin-bottom: 15px; border-radius: 5px; }
+        .post h3 { color: #2e7d32; margin-bottom: 8px; }
+        .post .meta { color: #666; font-size: 0.9em; margin-bottom: 10px; }
+        .post button { padding: 5px 10px; border: none; background: #d32f2f; color: white; cursor: pointer; border-radius: 3px; margin-top: 10px; }
+        .modal { display: none; position: fixed; z-index: 1000; left: 0; top: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); }
+        .modal-content { background: white; margin: 10% auto; padding: 20px; width: 90%; max-width: 500px; border-radius: 5px; }
+        .modal input, .modal textarea, .modal select { width: 100%; padding: 8px; margin: 8px 0; border: 1px solid #ddd; border-radius: 3px; }
+        .modal textarea { min-height: 100px; }
+        .modal button { padding: 10px 20px; border: none; background: #43a047; color: white; cursor: pointer; border-radius: 3px; margin-top: 10px; }
+        .close { float: right; font-size: 24px; cursor: pointer; }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>⚽ 世界杯交流论坛</h1>
+    </header>
+    
+    <div class="container">
+        <div class="nav">
+            <span id="userInfo"></span>
+            <button onclick="filterCategory('')">全部</button>
+            <button onclick="filterCategory('赛事讨论')">赛事讨论</button>
+            <button onclick="filterCategory('球星分析')">球星分析</button>
+            <button onclick="filterCategory('赛事预测')">赛事预测</button>
+        </div>
+        
+        <div id="postList"></div>
+        <div id="adminPanel" style="display:none;"></div>
+    </div>
+
+    <div id="modal" class="modal">
+        <div class="modal-content">
+            <span class="close" onclick="closeModal()">&times;</span>
+            <div id="modalBody"></div>
+        </div>
+    </div>
+
+    <script>
+        let token = localStorage.getItem("token");
+        let currentUser = null;
+        let currentCategory = "";
+
+        async function api(url, options = {}) {
+            if (token && !url.includes("token=")) {
+                url += (url.includes("?") ? "&" : "?") + "token=" + token;
+            }
+            const res = await fetch(url, { headers: { "Content-Type": "application/json" }, ...options });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({ detail: "请求失败" }));
+                throw new Error(err.detail);
+            }
+            return res.json();
+        }
+
+        async function init() {
+            if (token) {
+                try {
+                    currentUser = await api("/api/me");
+                    updateUI();
+                } catch (e) {
+                    token = null;
+                    localStorage.removeItem("token");
+                }
+            }
+            updateUI();
+            loadPosts();
+        }
+
+        function updateUI() {
+            const info = document.getElementById("userInfo");
+            if (currentUser) {
+                info.innerHTML = `欢迎, ${currentUser.username} | 
+                    <a href="#" onclick="showNewPostForm()">发帖</a> | 
+                    ${currentUser.is_admin ? '<a href="#" onclick="showAdmin()">管理</a> | ' : ''}
+                    <a href="#" onclick="logout()">退出</a>`;
+            } else {
+                info.innerHTML = `<a href="#" onclick="showLogin()">登录</a> | <a href="#" onclick="showRegister()">注册</a>`;
+            }
+        }
+
+        function showLogin() {
+            document.getElementById("modalBody").innerHTML = `
+                <h2>登录</h2>
+                <input type="text" id="username" placeholder="用户名">
+                <input type="password" id="password" placeholder="密码">
+                <button onclick="doLogin()">登录</button>
+            `;
+            document.getElementById("modal").style.display = "block";
+        }
+
+        function showRegister() {
+            document.getElementById("modalBody").innerHTML = `
+                <h2>注册</h2>
+                <input type="text" id="username" placeholder="用户名">
+                <input type="password" id="password" placeholder="密码">
+                <button onclick="doRegister()">注册</button>
+            `;
+            document.getElementById("modal").style.display = "block";
+        }
+
+        async function doLogin() {
+            try {
+                const data = await api("/api/login", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        username: document.getElementById("username").value,
+                        password: document.getElementById("password").value
+                    })
+                });
+                token = data.token;
+                currentUser = data.user;
+                localStorage.setItem("token", token);
+                closeModal();
+                updateUI();
+                loadPosts();
+            } catch (e) {
+                alert(e.message);
+            }
+        }
+
+        async function doRegister() {
+            try {
+                const data = await api("/api/register", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        username: document.getElementById("username").value,
+                        password: document.getElementById("password").value
+                    })
+                });
+                token = data.token;
+                currentUser = data.user;
+                localStorage.setItem("token", token);
+                closeModal();
+                updateUI();
+                loadPosts();
+            } catch (e) {
+                alert(e.message);
+            }
+        }
+
+        function logout() {
+            token = null;
+            currentUser = null;
+            localStorage.removeItem("token");
+            updateUI();
+            loadPosts();
+        }
+
+        function filterCategory(cat) {
+            currentCategory = cat;
+            loadPosts();
+        }
+
+        async function loadPosts() {
+            try {
+                let url = "/api/posts";
+                if (currentCategory) url += "?category=" + encodeURIComponent(currentCategory);
+                const posts = await api(url);
+                const list = document.getElementById("postList");
+                if (posts.length === 0) {
+                    list.innerHTML = "<p>暂无帖子</p>";
+                    return;
+                }
+                list.innerHTML = posts.map(p => `
+                    <div class="post">
+                        <h3>${p.title}</h3>
+                        <div class="meta">${p.category} · ${p.username} · ${new Date(p.created_at).toLocaleString()}</div>
+                        <p>${p.content}</p>
+                        ${currentUser && (currentUser.id === p.author_id || currentUser.is_admin) ? 
+                            `<button onclick="deletePost(${p.id})">删除</button>` : ''}
+                    </div>
+                `).join("");
+            } catch (e) {
+                console.error(e);
+            }
+        }
+
+        function showNewPostForm() {
+            if (!currentUser) {
+                showLogin();
+                return;
+            }
+            document.getElementById("modalBody").innerHTML = `
+                <h2>发布帖子</h2>
+                <select id="category">
+                    <option value="赛事讨论">赛事讨论</option>
+                    <option value="球星分析">球星分析</option>
+                    <option value="赛事预测">赛事预测</option>
+                </select>
+                <input type="text" id="title" placeholder="标题">
+                <textarea id="content" placeholder="内容"></textarea>
+                <button onclick="createPost()">发布</button>
+            `;
+            document.getElementById("modal").style.display = "block";
+        }
+
+        async function createPost() {
+            try {
+                await api("/api/posts", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        title: document.getElementById("title").value,
+                        content: document.getElementById("content").value,
+                        category: document.getElementById("category").value
+                    })
+                });
+                closeModal();
+                loadPosts();
+            } catch (e) {
+                alert(e.message);
+            }
+        }
+
+        async function deletePost(id) {
+            if (!confirm("确定删除？")) return;
+            try {
+                await api(`/api/posts/${id}`, { method: "DELETE" });
+                loadPosts();
+            } catch (e) {
+                alert(e.message);
+            }
+        }
+
+        async function showAdmin() {
+            try {
+                const users = await api("/api/users");
+                document.getElementById("postList").style.display = "none";
+                const panel = document.getElementById("adminPanel");
+                panel.style.display = "block";
+                panel.innerHTML = `
+                    <h2>用户管理</h2>
+                    <button onclick="backToHome()">返回首页</button>
+                    ${users.map(u => `
+                        <div class="post">
+                            <strong>${u.username}</strong> ${u.is_admin ? '(管理员)' : ''}
+                        </div>
+                    `).join("")}
+                `;
+            } catch (e) {
+                alert(e.message);
+            }
+        }
+
+        function backToHome() {
+            document.getElementById("postList").style.display = "block";
+            document.getElementById("adminPanel").style.display = "none";
+            loadPosts();
+        }
+
+        function closeModal() {
+            document.getElementById("modal").style.display = "none";
+        }
+
+        init();
+    </script>
+</body>
+</html>
